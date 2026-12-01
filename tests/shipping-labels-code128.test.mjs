@@ -150,3 +150,31 @@ test('long multiline body text fits uniformly without clipping words or altering
  await assert.rejects(c.LocalZpl.parseZpl(zpl(Array(6).fill('casa').join('\\&'))),/limite de linhas/);
  await assert.rejects(c.LocalZpl.parseZpl(zpl(text+' '+text).replace('A0N,26,26','A0N,20,20')),/limite de linhas/);
 });
+
+test('bottom-up text uses rotated field bounds, block alignment and resets at FS',async()=>{
+ const calls=[],rects=[];
+ const c=vm.createContext({Uint8Array,TextEncoder,TextDecoder,setTimeout});
+ c.ZplCanvasFactory=(width,height)=>({width,height,getContext:()=>({
+  fillRect(x,y,w,h){rects.push({x,y,w,h});},save(){},restore(){},
+  translate(x,y){calls.push(['translate',x,y]);},rotate(a){calls.push(['rotate',a]);},scale(){},
+  fillText(text){calls.push(['text',text,this.globalCompositeOperation]);},
+  measureText(text){return {width:text.length*10};},getImageData(){return {data:new Uint8Array(width*height*4).fill(255)};}
+ })});
+ for(const file of ['vendor/code128.js','zpl-drawing.js','engine.js'])vm.runInContext(await readFile(new URL('../shipping-labels/'+file,import.meta.url),'utf8'),c);
+ const code='^FO10,10^BY2^BCN,80,N,N,N^FD>:12345678901^FS';
+ const make=(align='L')=>'^XA^PW400^LL1000^LH5,15'+code+'^FO312,670^A0B,20,20^FB200,1,0,'+align+'^FR^FDRECEBIDO POR:^FS^FO10,950^A0N,20,20^FDNORMAL^FS^XZ';
+ await c.LocalZpl.parseZpl('^XA^PW400^LL1000^LH5,15'+code+'^XZ');const baseline=rects.filter(b=>b.h===80);rects.length=0;
+ for(const [align,offset] of [['L',0],['C',35],['R',70]]){
+  calls.length=0;rects.length=0;const [page]=await c.LocalZpl.parseZpl(make(align));
+  assert.equal(page.width,400);assert.equal(page.height,1000);
+  assert.deepEqual(calls.slice(0,4),[['translate',317,885],['rotate',-Math.PI/2],['translate',offset,15],['text','RECEBIDO POR:','difference']]);
+  assert.equal(calls.filter(x=>x[0]==='rotate').length,1);assert.ok(calls.some(x=>x[0]==='text'&&x[1]==='NORMAL'));
+  assert.deepEqual(rects.filter(b=>b.h===80),baseline);
+ }
+ await assert.rejects(c.LocalZpl.parseZpl(make().replace('PW400','PW330')),/largura/);
+ await assert.rejects(c.LocalZpl.parseZpl(make().replace('LL1000','LL880')),/altura/);
+ const [auto]=await c.LocalZpl.parseZpl('^XA^FO790,1190^A0B,20,20^FB200,1,0,L^FDVERTICAL^FS^XZ');
+ assert.equal(auto.width,816);assert.equal(auto.height,1394);
+ for(const orientation of ['R','I','X'])await assert.rejects(c.LocalZpl.parseZpl(make().replace('A0B','A0'+orientation)),/rotação/);
+ await assert.rejects(c.LocalZpl.parseZpl('^XA^FO20,20^A0B,20,20^BCN,80,N,N,N^FD>:12345678901^FS^XZ'),/combinada/);
+});
