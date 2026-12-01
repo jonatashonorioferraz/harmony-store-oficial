@@ -127,7 +127,7 @@
         case 'PQ': state.copies = number(p[0], 1, 1, 1000); if(p.slice(1).some((v,i)=>v && v !== '0' && !(i===2 && v==='N'))) fail('Parâmetros de cópias ZPL não suportados.'); break;
         case 'CF': if(p[0]!=='0') fail('Somente a fonte ZPL 0 é suportada para textos.'); defaultFont = {height:number(p[1],30,1,400),width:number(p[2],number(p[1],30),1,400)}; break;
         case 'FO': field.x = number(p[0]) + state.homeX; field.y = number(p[1]) + state.homeY; if(p[2] && p[2]!=='0') fail('Justificação de origem ZPL não suportada.'); break;
-        case 'A0': normal(p[0]); field.font = {height:number(p[1],defaultFont.height,1,400),width:number(p[2],number(p[1],defaultFont.width),1,400)}; break;
+        case 'A0': if(!['','N','B'].includes(p[0]))normal(p[0]); field.orientation=p[0]||'N'; field.font = {height:number(p[1],defaultFont.height,1,400),width:number(p[2],number(p[1],defaultFont.width),1,400)}; break;
         case 'FH': field.hex = data || '_'; if(field.hex.length!==1) fail('Indicador hexadecimal ZPL inválido.'); break;
         case 'FB': field.block = {width:number(p[0]),lines:number(p[1],1,1,9999),spacing:number(p[2],0,-9999,9999),align:p[3]||'L'}; if(!['L','C','R'].includes(field.block.align)||number(p[4])!==0) fail('Alinhamento de texto ZPL não suportado.'); break;
         case 'FR': field.reverse = true; break;
@@ -159,6 +159,7 @@
     const measure = canvas(1,1).getContext('2d');
     let width = state.width || 800, height = state.height || 1200;
     for (const f of fields) {
+      if(f.orientation==='B'&&(f.barcode||f.drawing))fail('Rotação de texto combinada com gráfico ou código não suportada.');
       if(f.barcode) {
         if(f.reverse) fail('Código de barras invertido não suportado.');
         if(f.barcode.type==='code128') {
@@ -188,7 +189,7 @@
         // line. Condense only a near-fitting field (at most 15%) when wrapping
         // would push its second line beyond the paper and shrink every barcode.
         // Preserve all text; keep ordinary line wrapping and spacing unchanged.
-        if(f.block&&f.lines.length===2&&!f.text.includes('\\&')&&f.block.spacing>=f.font.height*10&&f.y+2*f.font.height+f.block.spacing>(state.height||1200)){
+        if(f.orientation!=='B'&&f.block&&f.lines.length===2&&!f.text.includes('\\&')&&f.block.spacing>=f.font.height*10&&f.y+2*f.font.height+f.block.spacing>(state.height||1200)){
           const fullWidth=measure.measureText(f.text.replace(/\s+/g,' ').trim()).width*f.font.width/f.font.height;
           const ratio=f.block.width/fullWidth;
           if(ratio>=0.85&&ratio<1){f.font={...f.font,width:f.font.width*ratio};f.lines=[f.text.replace(/\s+/g,' ').trim()];}
@@ -198,7 +199,17 @@
         f.drawHeight=f.lines.length ? f.font.height+(f.lines.length-1)*(f.font.height+(f.block?.spacing||0)) : 0;
       } else if(f.drawing?.type==='image') { f.drawWidth=f.drawing.image.width; f.drawHeight=f.drawing.image.height; }
       else { f.drawWidth=f.drawing.width; f.drawHeight=Math.max(f.drawing.height,f.drawing.thickness); }
-      if(f.drawing?.type!=='box') {
+      if(f.orientation==='B'&&f.text!==undefined){
+        // ^FO is the upper-left of the rotated field. ^FB width becomes
+        // its vertical extent, including alignment space (Zebra ^FO/^FB).
+        f.rotationExtent=f.block?.width??f.drawWidth;
+        if(f.drawHeight<0)fail('Espaçamento do texto vertical inválido.');
+        const right=f.x+f.drawHeight,bottom=f.y+f.rotationExtent;
+        if(state.width&&right>state.width+1)fail('Há conteúdo fora da largura definida no ZPL.');
+        if(state.height&&bottom>state.height+1)fail('Há conteúdo fora da altura definida no ZPL.');
+        if(!state.width)width=Math.max(width,right+4);
+        if(!state.height)height=Math.max(height,bottom+4);
+      } else if(f.drawing?.type!=='box') {
         const right=f.x+(f.block?Math.max(f.drawWidth,f.block.width):f.drawWidth);
         // Blocks can extend beyond the paper while short left-aligned text fits.
         const effectiveRight=f.block?.align==='L'?f.x+f.drawWidth:right;
@@ -216,7 +227,7 @@
       // Some exports repeat the field caption at the exact same origin. Once
       // body text is fitted, painting that old caption again would overlap it.
       if(!f.barcode&&!f.drawing&&!f.block&&f.text?.endsWith(':')&&fields.some(body=>
-        body.fittedBodyFont&&body.x===f.x&&body.y===f.y&&body.reverse===f.reverse&&
+        body.fittedBodyFont&&body.orientation===f.orientation&&body.x===f.x&&body.y===f.y&&body.reverse===f.reverse&&
         body.fittedBodyFont.height===f.font.height&&body.fittedBodyFont.width===f.font.width&&
         body.text.startsWith(f.text+' ')))continue;
       ctx.save();ctx.fillStyle=f.reverse?'#fff':'#000';
@@ -234,11 +245,13 @@
       } else if(f.text!==undefined) {
         ctx.font='700 '+f.font.height+'px HarmonyZpl';ctx.fontKerning='none';ctx.textBaseline='alphabetic';
         const scale=f.font.width/f.font.height;
+        const bottomUp=f.orientation==='B';
+        if(bottomUp){ctx.translate(f.x,f.y+f.rotationExtent);ctx.rotate(-Math.PI/2);}
         f.lines.forEach((text,i)=>{
-          let x=f.x;const lineWidth=f.lineWidths[i];
+          let x=bottomUp?0:f.x;const lineWidth=f.lineWidths[i];
           if(f.block?.align==='C')x+=(f.block.width-lineWidth)/2;
           if(f.block?.align==='R')x+=f.block.width-lineWidth;
-          const y=f.y+f.font.height*.75+i*(f.font.height+(f.block?.spacing||0));
+          const y=(bottomUp?0:f.y)+f.font.height*.75+i*(f.font.height+(f.block?.spacing||0));
           ctx.save();ctx.translate(x,y);ctx.scale(scale,1);ctx.fillText(text,0,0);ctx.restore();
         });
       } else if(f.drawing.type==='box') {
