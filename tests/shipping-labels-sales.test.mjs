@@ -190,3 +190,31 @@ test('shipment fallback refuses ambiguity, missing CEP even with DANFE, wrong CE
  for(const group of [{...sales.groups[0],id:'2000000000000002'},{...sales.groups[0],shipmentId:'10000000002'}])assert.throws(()=>c.LocalSales.orderFor(base,{...sales,groups:[sales.groups[0],group]}));
  const cancelled=clone(sales);cancelled.groups[0].products[0].status='Venda cancelada';assert.throws(()=>c.LocalSales.orderFor(base,cancelled),/cancelamento/);
 });
+
+function withShipment(grid=pack()){
+ grid[1].cells.AV={value:'Identificador do envio',type:'s',formula:false};
+ grid[2].cells.AV={value:'10000000001',type:'s',formula:false};
+ return grid;
+}
+test('explicit shipment column supports empty tracking and preserves original source values',async()=>{
+ const c=env(),grid=withShipment();grid[2].cells.AU.value='';
+ const sales=await c.LocalSales.read(file(workbook(grid)));
+ assert.equal(sales.groups[0].shipmentId,'10000000001');assert.equal(sales.groups[0].tracking,'');assert.equal(sales.products,4);
+ assert.equal(c.LocalSales.orderFor(label(1),sales).products.length,4);
+ const old=c.LocalSales.parse(pack());assert.equal(old.groups[0].shipmentId,'10000000001');
+ const matching=c.LocalSales.parse(withShipment());assert.equal(matching.groups[0].shipmentId,'10000000001');
+});
+test('shipment column is section-scoped and rejects conflicting, invalid or reordered evidence',()=>{
+ const api=env().LocalSales;
+ let grid=withShipment();grid[1].cells.BC={value:'Identificador do envio',type:'s',formula:false};assert.equal(api.parse(grid).groups.length,1);
+ grid=withShipment();grid[1].cells.AT={value:'Identificador do envio',type:'s',formula:false};assert.throws(()=>api.parse(grid),/ambígua/);
+ for(const value of ['10000000002','abc','1E+10','1000000000000001']){grid=withShipment();grid[2].cells.AV.value=value;assert.throws(()=>api.parse(grid),/diverge|inválido/);}
+ for(const extra of [{formula:true},{type:'e'}]){grid=withShipment();Object.assign(grid[2].cells.AV,extra);assert.throws(()=>api.parse(grid),/fórmula ou erro/);}
+ grid=withShipment();grid[3].cells.AV={value:'10000000002',type:'s',formula:false};assert.throws(()=>api.parse(grid),/reordenadas/);
+ grid=withShipment();grid[2].cells.AU.value='';grid[2].cells.AV.value='';assert.throws(()=>api.parse(grid),/Pacote inválido/);
+});
+test('an extra pack with shipment ID and no tracking stays outside the selected labels',async()=>{
+ const c=env(),grid=withShipment();grid[2].cells.AU.value='';grid.push(row(12,data(2)));
+ const sales=c.LocalSales.parse(grid),report=await c.LocalSales.review([label(2)],{sales,invoices:[]});
+ assert.equal(report.ready,true);assert.equal(report.scope.total,2);assert.equal(report.scope.matched,1);assert.equal(report.scope.ignored,1);assert.equal(report.counts.products,1);
+});
