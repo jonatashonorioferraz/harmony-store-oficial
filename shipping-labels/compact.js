@@ -1,6 +1,7 @@
 /* Beta: lossless checklist glyph rearrangement, no OCR or sales writes. */
 (function(root){
  'use strict';
+ class CompactListOverflow extends Error {}
  const bit=(p,x,y)=>x>=0&&y>=0&&x<p.width&&y<p.height&&!!(p.raw[y*p.stride+(x>>3)]&(128>>(x%8)));
  const blank=(width,height)=>({width,height,stride:Math.ceil(width/8),raw:new Uint8Array(Math.ceil(width/8)*height),kind:'bitmap'});
  const put=(p,x,y)=>{if(x<0||y<0||x>=p.width||y>=p.height)throw Error('A lista não cabe em uma página. Use o conversor normal para este pedido.');p.raw[y*p.stride+(x>>3)]|=128>>(x%8);};
@@ -119,7 +120,7 @@
   paste(out,trim(pac?cut(label,380,82,260,24):cut(label,0,250,450,30)),24,1007);
   paste(out,trim(cut(checklist,950,233,55,30)),744,1007);
   const plan=fitList(groups);
-  if(!plan)throw Error('Pedido '+id+': a lista não cabe sem reduzir a leitura, mesmo com espaçamento compacto. Use o conversor normal para este pedido.');
+  if(!plan)throw new CompactListOverflow('Pedido '+id+': a lista não cabe sem reduzir a leitura, mesmo com espaçamento compacto. Use o conversor normal para este pedido.');
   for(const op of plan.operations){drawLines(out,op.rows,op.x,op.y,plan.gap);
    if(op.quantity){paste(out,op.quantity,op.quantityX??760,op.y);for(let i=0;i<12;i++){put(out,24+i,op.y+3);put(out,24+i,op.y+14);put(out,24,op.y+3+i);put(out,35,op.y+3+i);}}
   }
@@ -140,7 +141,13 @@
    if(items>3){
     return {id,label,page:label,checklist:list.source,separateChecklist:true,items};
    }
-   return {...compose(label,list.rotated),checklist:list.source};
+   try{return {...compose(label,list.rotated),checklist:list.source};}
+   catch(error){
+    // Only a fully validated list that exceeds the readable area can fall back.
+    // Identity, barcode and malformed checklist errors must still stop the lot.
+    if(!(error instanceof CompactListOverflow))throw error;
+    return {id,label,page:label,checklist:list.source,separateChecklist:true,items};
+   }
   });
  }
  async function createPdf(results){

@@ -117,3 +117,17 @@ test('three rows fit on one page and four rows print on an adjacent original che
   assert.ok(Math.abs(page.getHeight()-150/25.4*72)<.001);
  }
 });
+
+test('oversized three-item list falls back only to its matched original pair and preserves mixed lot order',async()=>{
+ const a=pair('261203ABCDEF01'),b=pair('261203ABCDEF02');
+ for(const [i,row]of b.list.table.rows.entries())for(let y=0;y<60;y++)for(let x=0;x<450-i*5;x++)dot(b.list,79+x,row.top+y);
+ const originals=[b.label.raw.slice(),b.list.raw.slice()];
+ const results=C.convert([b.list,a.label,b.label,a.list]);
+ assert.equal(results.length,2);assert.equal(results[0].id,a.label.id);assert.ok(!results[0].separateChecklist);
+ const fallback=results[1];assert.equal(fallback.id,b.label.id);assert.equal(fallback.items,3);assert.equal(fallback.separateChecklist,true);
+ assert.equal(fallback.page,b.label);assert.equal(fallback.checklist,b.list);
+ assert.deepEqual(b.label.raw,originals[0]);assert.deepEqual(b.list.raw,originals[1]);
+ const pdf=await ctx.PDFLib.PDFDocument.load(await(await C.createPdf(results)).arrayBuffer());assert.equal(pdf.getPageCount(),3);
+ for(const p of pdf.getPages()){assert.ok(Math.abs(p.getWidth()-100/25.4*72)<.001);assert.ok(Math.abs(p.getHeight()-150/25.4*72)<.001);}
+ dot(b.label,55,710);assert.throws(()=>C.convert([b.label,b.list]),/rastreamento diferente/);
+});
