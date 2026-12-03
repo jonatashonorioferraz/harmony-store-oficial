@@ -53,8 +53,8 @@
   const header=headers[0],cols=Object.entries(header.cells).sort((a,b)=>column(a[0])-column(b[0]));
   const sections=Object.entries(grid.find(r=>r.number===header.number-1)?.cells||{}).filter(([,c])=>c.value.trim()).sort((a,b)=>column(a[0])-column(b[0]));
   const sectionFor=col=>fold(sections.filter(([key])=>column(key)<=column(col)).at(-1)?.[1].value);
-  const find=(title,section)=>{const hits=cols.filter(([col,c])=>fold(c.value)===title&&(!section||sectionFor(col)===section));if(hits.length!==1)fail('Coluna ausente ou ambígua no relatório: '+title);return hits[0][0];};
-  const keys={id:cols.find(([,c])=>['N DE VENDA','NUMERO DE VENDA'].includes(fold(c.value)))[0],status:find('ESTADO','VENDAS'),multi:find('PACOTE DE DIVERSOS PRODUTOS'),quantity:find('UNIDADES','VENDAS'),sku:find('SKU'),item:find('DE ANUNCIO'),title:find('TITULO DO ANUNCIO'),variation:find('VARIACAO'),postcode:find('CEP'),tracking:find('NUMERO DE RASTREAMENTO','ENVIOS')};
+  const find=(title,section,optional=false)=>{const hits=cols.filter(([col,c])=>fold(c.value)===title&&(!section||sectionFor(col)===section));if(optional&&!hits.length)return null;if(hits.length!==1)fail('Coluna ausente ou ambígua no relatório: '+title);return hits[0][0];};
+  const keys={id:cols.find(([,c])=>['N DE VENDA','NUMERO DE VENDA'].includes(fold(c.value)))[0],status:find('ESTADO','VENDAS'),multi:find('PACOTE DE DIVERSOS PRODUTOS'),quantity:find('UNIDADES','VENDAS'),sku:find('SKU'),item:find('DE ANUNCIO'),title:find('TITULO DO ANUNCIO'),variation:find('VARIACAO'),postcode:find('CEP'),tracking:find('NUMERO DE RASTREAMENTO','ENVIOS'),shipment:find('IDENTIFICADOR DO ENVIO','ENVIOS',true)};
   const value=(row,key)=>{const c=row.cells[keys[key]];if(c?.formula||c?.type==='e')fail(`Linha ${row.number}: ${key} contém fórmula ou erro. Use o relatório original.`);return c?.value||'';};
   const identifier=(row,key)=>{const v=value(row,key),type=row.cells[keys[key]]?.type;if(!/^\d{8,20}$/.test(v)||type==='n'&&v.length>15)fail(`Linha ${row.number}: identificador ausente ou com possível perda de precisão. Exporte novamente.`);return v;};
   const data=grid.filter(r=>r.number>header.number&&Object.values(r.cells).some(c=>c.value)).sort((a,b)=>a.number-b.number);
@@ -62,7 +62,11 @@
   function finish(){if(current&&current.products.length!==current.expected)fail(`Pacote da linha ${current.row}: quantidade de produtos incompleta. Use o Excel original, sem ordenar ou remover linhas internas.`);current=null;}
   function group(row,id){
    const tracking=value(row,'tracking'),match=/^MEL(\d{8,15})[A-Z][A-Z0-9]*$/.exec(tracking),postcode=value(row,'postcode').replace(/\D/g,'');
-   const shipmentId=match?match[1]:/^\d{8,15}$/.test(tracking)?tracking:null;
+   const trackingId=match?match[1]:/^\d{8,15}$/.test(tracking)?tracking:null;
+   const explicitId=value(row,'shipment');
+   if(explicitId&&!/^\d{8,15}$/.test(explicitId))fail(`Linha ${row.number}: identificador do envio inválido. Use o relatório original.`);
+   if(explicitId&&trackingId&&explicitId!==trackingId)fail(`Linha ${row.number}: identificador do envio diverge do rastreamento. Confira o relatório original.`);
+   const shipmentId=explicitId||trackingId;
    return {id,shipmentId,tracking,postcode:postcode&&postcode.length<=8?postcode.padStart(8,'0'):postcode,products:[],source,sheet,row:row.number};
   }
   for(const row of data){
@@ -73,7 +77,7 @@
    if(!/^MLB\d+$/.test(itemId)||!title||!/^\d+(?:\.0+)?$/.test(q)||Number(q)<1||!Number.isSafeInteger(Number(q)))fail(`Produto ou quantidade inválida na linha ${row.number}.`);
    const product={orderId:id,itemId,title,sku:value(row,'sku'),variation:value(row,'variation')||null,quantity:Number(q),source,sheet,row:row.number,status};
    if(current&&current.products.length<current.expected){
-    if(fold(value(row,'multi'))!=='SIM'||value(row,'tracking')||value(row,'postcode'))fail(`Pacote incompleto ou linhas reordenadas antes da linha ${row.number}. Exporte novamente.`);
+    if(fold(value(row,'multi'))!=='SIM'||value(row,'tracking')||value(row,'shipment')||value(row,'postcode'))fail(`Pacote incompleto ou linhas reordenadas antes da linha ${row.number}. Exporte novamente.`);
     current.products.push(product);if(current.products.length===current.expected)finish();
    }else{finish();const single=group(row,id);single.expected=1;single.products.push(product);groups.push(single);}
   }
