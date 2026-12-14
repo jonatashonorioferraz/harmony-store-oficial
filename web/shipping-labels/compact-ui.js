@@ -17,10 +17,10 @@
    const data=new Uint8Array(await file.arrayBuffer());valid(token);
    const entries=/\.zip$/i.test(file.name)?await LocalZpl.unzip(data):[{name:file.name,text:new TextDecoder().decode(data)}];valid(token);
    const texts=entries.filter(e=>/\.(zpl|txt)$/i.test(e.name));if(!texts.length)throw Error('Nenhum ZPL ou TXT encontrado no ZIP.');
-   const batch=[];for(const entry of texts){batch.push(...await LocalZpl.parseZpl(entry.text));valid(token);if(batch.length>500)throw Error('Selecione até 500 páginas neste beta.');}
-   results=ShopeeCompact.convert(batch);valid(token);
+   const batch=[],entryStarts=new Set();for(const entry of texts){entryStarts.add(batch.length);batch.push(...await LocalZpl.parseZpl(entry.text));valid(token);if(batch.length>500)throw Error('Selecione até 500 páginas neste beta.');}
+   results=ShopeeCompact.convert(batch,entryStarts);valid(token);
    pages=results.flatMap(result=>result.separateChecklist
-    ? [result,{id:result.id,page:result.checklist}]
+    ? [result,{id:result.id,page:result.checklist},...(result.continuation?[{id:result.id,page:result.continuation}]:[])]
     : [result]);
    const blob=await ShopeeCompact.createPdf(results);valid(token);
    url=URL.createObjectURL(blob);$('download').href=url;$('summary').textContent=`${results.length} pedidos · ${pages.length} páginas · ${results.reduce((n,r)=>n+r.items,0)} linhas de produtos. Os pedidos entram no histórico sem duplicar reimpressões.`;$('result').hidden=false;preview();$('status').textContent='PDF pronto. Salvando o histórico…';
