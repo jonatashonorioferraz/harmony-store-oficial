@@ -126,18 +126,42 @@
   }
   return {page:out,label,id,items:table.rows.length};
  }
- function convert(batch){
+ // The verified overflow model repeats the table header and prints row 8
+ // without repeating the order ID. Preserve both original checklist sheets.
+ function isEighthItem(previous, rotated){
+  if(!previous || previous.extra || rotated.width!==1218 || rotated.height!==816)return false;
+  const first=root.LocalShopee.layout(previous.rotated);
+  if(first.rows.length!==7 || first.top!==265)return false;
+  const next=root.LocalShopee.layout(rotated,0);
+  if(!next || next.top!==34 || next.rows.length!==1 ||
+     next.columns.some((x,i)=>x!==first.columns[i]))return false;
+  const header=page=>key(cut(page.image,35,page.top-33,1145,33));
+  if(header({image:previous.rotated,top:first.top})!==header({image:rotated,top:next.top}))return false;
+  const row=next.rows[0];
+  const number=trim(cut(rotated,35,row.top,35,row.bottom-row.top));
+  if(number.width!==9 || number.height!==14)return false;
+  const eight=[60,254,387,257,257,387,124,238,387,257,257,387,239,124];
+  return eight.every((mask,y)=>Array.from({length:9},(_,x)=>bit(number,x,y)).every((ink,x)=>ink===Boolean(mask & (1<<x))));
+ }
+ function convert(batch,entryStarts=new Set()){
   if(!batch.length||batch.length>500)throw Error('Selecione até 500 páginas de etiquetas e checklists neste beta.');
   const labels=new Map(),lists=new Map();
+  let previous=null;
   for(const [index,page] of batch.entries()){const rotated=root.LocalShopee.rotate(page),table=root.LocalShopee.layout(rotated),kind=table?'checklist':'shipping',p=table?rotated:page,id=root.LocalShopee.glyphId(p,kind),map=table?lists:labels;
+   if(!id && !entryStarts.has(index) && isEighthItem(previous,rotated)){
+    previous.extra=page;
+    previous=null;
+    continue;
+   }
    if(!id)throw Error('ID não reconhecido no '+(table?'checklist':'envio')+' da página '+(index+1)+'. Nenhum vínculo será presumido pela ordem das páginas. Use o conversor normal.');
-   if(map.has(id))throw Error('Pedido repetido no arquivo: '+id+'. Selecione uma única cópia.');map.set(id,table?{rotated:p,source:page}:p);
+   if(map.has(id))throw Error('Pedido repetido no arquivo: '+id+'. Selecione uma única cópia.');previous=table?{rotated:p,source:page}:null;map.set(id,previous||p);
   }
   if(labels.size!==lists.size||!labels.size)throw Error('Falta etiqueta ou checklist no arquivo.');
   return [...labels].map(([id,label])=>{
    const list=lists.get(id);
    if(!list)throw Error('Checklist ausente para '+id);
-   const items=root.LocalShopee.layout(list.rotated).rows.length;
+   const items=root.LocalShopee.layout(list.rotated).rows.length+(list.extra?1:0);
+   if(list.extra)return {id,label,page:label,checklist:list.source,continuation:list.extra,separateChecklist:true,items};
    if(items>3){
     return {id,label,page:label,checklist:list.source,separateChecklist:true,items};
    }
@@ -154,9 +178,11 @@
   const mm=72/25.4,doc=await root.PDFLib.PDFDocument.create();
   for(const result of results){
    if(result.separateChecklist){
-    const pair=await root.LocalZpl.createPdf([result.label,result.checklist],203,'100x150');
+    const sheets=[result.label,result.checklist];
+    if(result.continuation)sheets.push(result.continuation);
+    const pair=await root.LocalZpl.createPdf(sheets,203,'100x150');
     const source=await root.PDFLib.PDFDocument.load(await pair.arrayBuffer());
-    for(const page of await doc.copyPages(source,[0,1]))doc.addPage(page);
+    for(const page of await doc.copyPages(source,source.getPageIndices()))doc.addPage(page);
     continue;
    }
    // Embed source at its final PDF scale, avoiding two successive raster reductions.

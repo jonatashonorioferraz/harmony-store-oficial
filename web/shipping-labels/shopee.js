@@ -101,8 +101,8 @@
   return {width,height,stride,raw};
  }
  function runs(values){const out=[];for(const n of values){const last=out.at(-1);if(last&&n<=last[1]+1)last[1]=n;else out.push([n,n]);}return out;}
- function layout(p){
-  const ys=[];for(let y=Math.floor(p.height*.15);y<p.height*.95;y++){let n=0;for(let x=0;x<p.width;x++)if(black(p,x,y))n++;if(n>p.width*.85)ys.push(y);}
+ function layout(p,startFraction=.15){
+  const ys=[];for(let y=Math.floor(p.height*startFraction);y<p.height*.95;y++){let n=0;for(let x=0;x<p.width;x++)if(black(p,x,y))n++;if(n>p.width*.85)ys.push(y);}
   const lines=runs(ys);if(lines.length<2)return null;
   const top=lines[0][1],bottom=lines.at(-1)[0],xs=[];
   for(let x=0;x<p.width;x++){let n=0;for(let y=top+1;y<bottom;y++)if(black(p,x,y))n++;if(n>(bottom-top-1)*.95)xs.push(x);}
