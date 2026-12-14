@@ -26,7 +26,7 @@ try{
  const product={listing_id:'MLB123',title:'Kit com 100 unidades',sku:'ABC',variation:'',quantity:2};
  const order=(n=1,products=[product])=>({key:'shipment:'+String(10000000000+n),identified:true,order_ref:String(2000000000000000n+BigInt(n)),shipment_ref:String(10000000000+n),products});
  const input=(orders=[order()],extra={})=>({request_id:randomUUID(),account_id:account,channel:'mercado-livre',pages:orders.length*2,total:orders.length,orders,...extra});
- const day=new Date().toISOString().slice(0,10);const workspace=(extra={})=>call('workspace',{from:day,to:day,...extra});
+ const day=await scalar("select to_char(now() at time zone 'America/Sao_Paulo', 'YYYY-MM-DD') result");const workspace=(extra={})=>call('workspace',{from:day,to:day,...extra});
  let original=input(),r;
  await check('empty workspace has no fabricated conversions',async()=>{assert.equal((await workspace()).batch_count,0)});
  await check('records only included orders; kit quantity stays commercial',async()=>{r=await call('record',{...original,total:50});original.total=50;assert.equal(r.new_count,1);const w=await workspace();assert.equal(w.channels[0].orders,1);assert.equal(w.products[0].quantity,2);assert.equal(w.batches[0].included,1);assert.equal(w.batches[0].total,50)});
