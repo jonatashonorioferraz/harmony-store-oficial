@@ -68,6 +68,11 @@
     return lines;
   }
   function textLines(ctx, text, field) {
+    const caption = text.match(/^Complemento:\s*/i)?.[0];
+    if (caption) {
+      text = caption + Array.from(text.slice(caption.length)).slice(0, 250).join('');
+      field.text = text;
+    }
     let lines=wrapTextLines(ctx,text,field);
     if(!field.block||lines.length<=field.block.lines)return lines;
     // The bundled substitute can wrap a name/address earlier than Zebra font 0.
@@ -99,8 +104,14 @@
         ctx.font='700 '+field.font.height+'px HarmonyZpl';
         return best;
       }
+      if (caption) {
+        field.fittedBodyFont = original;
+        field.font = {...original, height: original.height * low, width: original.width * low};
+        return best.slice(0, field.block.lines);
+      }
       ctx.font='700 '+original.height+'px HarmonyZpl';
     }
+    if (caption) return lines.slice(0, field.block.lines);
     fail('O texto excede o limite de linhas de um campo ZPL. A conversão foi interrompida para evitar sobreposição.');
   }
   async function render(block, graphics, decodeGraphic) {
