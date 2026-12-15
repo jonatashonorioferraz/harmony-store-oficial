@@ -146,6 +146,12 @@ test('long multiline body text fits uniformly without clipping words or altering
  drawn.length=0;
  await c.LocalZpl.parseZpl(zpl('Curto').replace('^FO35,1125^A0N,26,26^FB',caption+'^FO35,1125^A0N,26,26^FB'));
  assert.ok(drawn.some(d=>d.text==='Complemento:'));
+ drawn.length=0;
+ await c.LocalZpl.parseZpl(zpl('Complemento: '+'W'.repeat(250)+'EXCESSO').replace('440,5','760,20'));
+ assert.equal(drawn.map(d=>d.text).join('').replaceAll('-',''),'Complemento:'+'W'.repeat(250));
+ drawn.length=0;
+ await c.LocalZpl.parseZpl(zpl('Complemento: '+text+' '+text));
+ assert.equal(drawn.length,5);
  await assert.rejects(c.LocalZpl.parseZpl(zpl(text+' '+text)),/limite de linhas/);
  await assert.rejects(c.LocalZpl.parseZpl(zpl(Array(6).fill('casa').join('\\&'))),/limite de linhas/);
  await assert.rejects(c.LocalZpl.parseZpl(zpl(text+' '+text).replace('A0N,26,26','A0N,20,20')),/limite de linhas/);
